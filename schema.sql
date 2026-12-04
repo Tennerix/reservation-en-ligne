@@ -8,6 +8,9 @@ CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
   pass TEXT NOT NULL,                      -- sel$hash (PBKDF2), jamais le mot de passe
+  role TEXT NOT NULL DEFAULT 'prof',       -- 'prof' ou 'eleve'
+  nom TEXT,                                -- nom affiché (comptes élèves)
+  verifie INTEGER NOT NULL DEFAULT 1,      -- 0 = adresse e-mail pas encore confirmée
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -30,6 +33,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   nom TEXT NOT NULL,
   bio TEXT,
   duree_creneau INTEGER NOT NULL DEFAULT 60 CHECK (duree_creneau BETWEEN 15 AND 240),
+  dispos_modif TEXT,                        -- heure de la dernière modification de dispos non encore notifiée
   notif_email INTEGER NOT NULL DEFAULT 0,   -- 1 = l'enseignant reçoit les e-mails de notification
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -77,9 +81,15 @@ CREATE TABLE IF NOT EXISTS reservations (
   message TEXT,
   statut TEXT NOT NULL DEFAULT 'confirme' CHECK (statut IN ('confirme','annule')),
   contacts INTEGER NOT NULL DEFAULT 0,      -- messages envoyés au prof par l'élève
+  rappel15_envoye INTEGER NOT NULL DEFAULT 0, -- 1 = rappel « 15 minutes avant » déjà parti
+  rappel_envoye INTEGER NOT NULL DEFAULT 0, -- 1 = e-mail de rappel déjà parti
+  serie_id TEXT,                            -- cours réservés d'un coup sur plusieurs semaines
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_res_prof ON reservations(prof_id, debut);
+CREATE INDEX IF NOT EXISTS idx_res_eleve ON reservations(lower(eleve_email), debut);
+CREATE INDEX IF NOT EXISTS idx_res_debut ON reservations(statut, debut);
+CREATE INDEX IF NOT EXISTS idx_dispo_prof ON disponibilites(prof_id, jour);
 
 -- Liens personnels des élèves (seul le hachage du jeton est conservé)
 CREATE TABLE IF NOT EXISTS eleve_liens (
@@ -88,6 +98,30 @@ CREATE TABLE IF NOT EXISTS eleve_liens (
   expire_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_liens_email ON eleve_liens(email);
+
+-- Liste d'attente : prévenir quand un créneau complet se libère
+CREATE TABLE IF NOT EXISTS attentes (
+  id TEXT PRIMARY KEY,
+  prof_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  matiere_id INTEGER NOT NULL REFERENCES matieres(id),
+  debut TEXT NOT NULL,
+  fin TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  nom TEXT NOT NULL,
+  email TEXT NOT NULL,
+  cree_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attentes_prof ON attentes(prof_id, debut);
+CREATE INDEX IF NOT EXISTS idx_attentes_email ON attentes(lower(email));
+
+-- Liens à usage unique des comptes (confirmation d'adresse, mot de passe oublié)
+CREATE TABLE IF NOT EXISTS tokens_compte (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  usage TEXT NOT NULL CHECK (usage IN ('verif','reset')),
+  expire_at INTEGER NOT NULL,
+  cree_at INTEGER NOT NULL DEFAULT 0
+);
 
 -- ---------- Matières de départ ----------
 

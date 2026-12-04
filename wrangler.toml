@@ -13,3 +13,10 @@ run_worker_first = ["/api/*"]
 binding = "DB"
 database_name = "cours-db"
 database_id = "65661c40-ac3d-4b3e-9436-be46ca4219ce"
+
+# Rappels automatiques : le Worker se réveille toutes les heures
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+SITE_URL = "https://reservation-en-ligne.xirennet.workers.dev"

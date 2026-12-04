@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Mon espace élève : cours particuliers</title>
+<link rel="preload" href="fonts/barlow-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="compte.css">
+</head>
+<body>
+<header class="top"><div class="in">
+  <a class="brand" href="index.html">Cours <b>particuliers</b></a>
+  <span id="userBar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:.92rem"></span>
+</div></header>
+
+<main class="wrap">
+  <div id="banner"></div>
+
+  <!-- Chargement -->
+  <section id="vLoad"><p class="vide">Chargement…</p></section>
+
+  <!-- Connexion / inscription -->
+  <section id="vAuth" hidden>
+    <div class="authBox">
+      <h1 style="text-align:center;margin-bottom:6px">Mon espace élève</h1>
+      <p class="lead" style="text-align:center;margin:0 auto 18px">Retrouve tes cours, ton agenda, annule ou écris à ton enseignant.</p>
+      <div class="card">
+        <div class="tabs2"><button type="button" id="tabIn" class="on">Connexion</button><button type="button" id="tabUp">Créer un compte</button></div>
+
+        <form id="fIn" novalidate>
+          <div class="field"><label class="f" for="iMail">Adresse e-mail</label><input type="email" id="iMail" autocomplete="email" required></div>
+          <div class="field"><label class="f" for="iPass">Mot de passe</label><input type="password" id="iPass" autocomplete="current-password" required></div>
+          <div id="iErr"></div>
+          <button type="submit" class="btn gold" id="bIn" style="width:100%">Me connecter</button>
+          <p class="hint"><button type="button" class="linkbtn" id="bOubli">Mot de passe oublié ?</button></p>
+        </form>
+
+        <form id="fUp" novalidate hidden>
+          <div class="field"><label class="f" for="uNom">Ton nom</label><input type="text" id="uNom" autocomplete="name" maxlength="80" required></div>
+          <div class="field"><label class="f" for="uMail">Adresse e-mail</label><input type="email" id="uMail" autocomplete="email" required></div>
+          <div class="field"><label class="f" for="uPass">Mot de passe (8 caractères minimum)</label><input type="password" id="uPass" autocomplete="new-password" minlength="8" required></div>
+          <div id="uErr"></div>
+          <button type="submit" class="btn gold" id="bUp" style="width:100%">Créer mon compte</button>
+          <p class="hint">Tes réservations faites avec cette adresse apparaîtront automatiquement.</p>
+        </form>
+
+        <form id="fOubli" novalidate hidden>
+          <p>Indique ton adresse : je t'envoie un lien pour choisir un nouveau mot de passe.</p>
+          <div class="field"><label class="f" for="oMail">Adresse e-mail</label><input type="email" id="oMail" autocomplete="email" required></div>
+          <div id="oMsg"></div>
+          <button type="submit" class="btn gold" style="width:100%">Envoyer le lien</button>
+          <p class="hint"><button type="button" class="linkbtn" id="bRetour">Retour à la connexion</button></p>
+        </form>
+      </div>
+
+      <details class="card" style="margin-top:14px">
+        <summary style="cursor:pointer;font-weight:600">Je ne veux pas de compte</summary>
+        <p>Tu as déjà réservé ? Reçois un lien personnel par e-mail pour voir et gérer tes cours, sans mot de passe.</p>
+        <form id="fLien" novalidate>
+          <div class="field"><label class="f" for="lMail">Adresse e-mail utilisée pour réserver</label><input type="email" id="lMail" autocomplete="email" required></div>
+          <div id="lMsg"></div>
+          <button type="submit" class="btn ghost">Recevoir mon lien</button>
+        </form>
+      </details>
+    </div>
+  </section>
+
+  <!-- Nouveau mot de passe -->
+  <section id="vReset" hidden>
+    <div class="authBox"><div class="card">
+      <h2 style="margin-bottom:12px">Nouveau mot de passe</h2>
+      <form id="fReset" novalidate>
+        <div class="field"><label class="f" for="rPass">Nouveau mot de passe (8 caractères minimum)</label><input type="password" id="rPass" autocomplete="new-password" minlength="8" required></div>
+        <div id="rErr"></div>
+        <button type="submit" class="btn gold" style="width:100%">Enregistrer</button>
+      </form>
+    </div></div>
+  </section>
+
+  <!-- Enseignant connecté -->
+  <section id="vProf" hidden>
+    <div class="authBox"><div class="card">
+      <h2 style="margin-bottom:8px">Tu es connecté en tant qu'enseignant</h2>
+      <p>Cet espace est réservé aux élèves. Ton espace enseignant est ici :</p>
+      <a class="btn gold" href="prof.html">Aller à l'espace enseignant</a>
+    </div></div>
+  </section>
+
+  <!-- Tableau de bord -->
+  <section id="vDash" hidden>
+    <div class="hero">
+      <h1 id="hello">Bonjour</h1>
+      <p class="sub" id="sub"></p>
+      <div id="next"></div>
+    </div>
+
+    <div class="stats" id="stats"></div>
+
+    <div class="bar">
+      <div class="views" id="views">
+        <button type="button" data-v="liste" class="on">Liste</button>
+        <button type="button" data-v="mois">Mois</button>
+        <button type="button" data-v="semaine">Semaine</button>
+      </div>
+      <a class="btn gold" href="index.html">Réserver un cours</a>
+    </div>
+
+    <div id="navRow" class="bar" hidden>
+      <div class="nav">
+        <button type="button" id="prev" aria-label="Précédent">‹</button>
+        <h2 id="navTitre"></h2>
+        <button type="button" id="nextB" aria-label="Suivant">›</button>
+      </div>
+      <button type="button" class="btn ghost petit" id="auj">Aujourd'hui</button>
+    </div>
+
+    <div id="content"></div>
+  </section>
+</main>
+
+<dialog id="dlgEv">
+  <h2 id="evTitre"></h2>
+  <div class="det" id="evDet"></div>
+  <div id="evNote" class="meta" style="color:var(--muted);font-size:.9rem"></div>
+  <div class="acts" id="evActs"></div>
+</dialog>
+
+<dialog id="dlgMsg">
+  <h2>Écrire à l'enseignant</h2>
+  <p id="msgSous" style="color:var(--muted);margin:4px 0 12px"></p>
+  <div class="field"><label class="f" for="msgTxt">Ton message</label><textarea id="msgTxt" rows="5" maxlength="1000" placeholder="Ex. : je dois décaler le cours, serait-il possible de…"></textarea></div>
+  <div id="msgErr"></div>
+  <div class="acts"><button type="button" class="btn ghost" id="msgNon">Fermer</button><button type="button" class="btn gold" id="msgOk">Envoyer</button></div>
+</dialog>
+
+<script src="common.js"></script>
+<script src="compte.js"></script>
+</body>
+</html>

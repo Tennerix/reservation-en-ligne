@@ -20,7 +20,7 @@ const hhmm = t => String(t).slice(0, 5).replace(':', 'h');
 // Une valeur saisie par un élève ne doit jamais pouvoir ajouter de lignes à un e-mail
 const une = s => String(s ?? '').replace(/[\r\n]+/g, ' ').trim();
 
-export async function sendMail(env, to, subject, text, replyTo) {
+export async function sendMail(env, to, subject, text, replyTo, attachments) {
   if (env.MAIL_DEBUG === '1') {
     console.log('[MAIL_DEBUG]', to, '|', subject, '\n' + text);
     return;
@@ -45,7 +45,8 @@ export async function sendMail(env, to, subject, text, replyTo) {
       to: { email: to },
       subject,
       text,
-      ...(replyTo ? { reply: { email: replyTo } } : {})
+      ...(replyTo ? { reply: { email: replyTo } } : {}),
+      ...(attachments && attachments.length ? { attachments } : {})
     });
   } finally {
     await mailer.close();
@@ -53,30 +54,87 @@ export async function sendMail(env, to, subject, text, replyTo) {
 }
 
 // Un échec d'e-mail ne doit jamais faire échouer la réservation
-export function envoyer(ctx, env, to, subject, text, replyTo) {
+export function envoyer(ctx, env, to, subject, text, replyTo, attachments) {
   ctx.waitUntil(
-    sendMail(env, to, subject, text, replyTo).catch(e => console.error("Échec de l'envoi d'un e-mail :", e && e.message))
+    sendMail(env, to, subject, text, replyTo, attachments).catch(e => console.error("Échec de l'envoi d'un e-mail :", e && e.message))
   );
 }
 
+/* ---------- Agenda (.ics et lien Google Agenda) ---------- */
+
+const icsEsc = t => String(t ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+const icsDate = iso => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+const _enc = new TextEncoder();
+// Les lignes d'un fichier .ics sont limitées à 75 octets : on les « plie » avec une espace
+function plie(line) {
+  if (_enc.encode(line).length <= 75) return line;
+  const out = []; let cur = '', len = 0, max = 75;
+  for (const ch of line) {
+    const l = _enc.encode(ch).length;
+    if (len + l > max) { out.push(cur); cur = ''; len = 0; max = 74; }
+    cur += ch; len += l;
+  }
+  out.push(cur);
+  return out.join('\r\n ');
+}
+// evs : [{ id, debut, fin, titre, description, lieu }]
+export function icsCalendrier(evs) {
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Xirennet//Cours particuliers//FR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+  const stamp = icsDate(new Date().toISOString());
+  for (const e of evs) {
+    L.push('BEGIN:VEVENT', 'UID:' + e.id + '@cours-particuliers', 'DTSTAMP:' + stamp,
+      'DTSTART:' + icsDate(e.debut), 'DTEND:' + icsDate(e.fin), 'SUMMARY:' + icsEsc(e.titre));
+    if (e.lieu) L.push('LOCATION:' + icsEsc(e.lieu));
+    if (e.description) L.push('DESCRIPTION:' + icsEsc(e.description));
+    L.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsEsc(e.titre), 'TRIGGER:-PT1H', 'END:VALARM', 'END:VEVENT');
+  }
+  L.push('END:VCALENDAR');
+  return L.map(plie).join('\r\n') + '\r\n';
+}
+export function icsPieceJointe(evs) {
+  const bytes = _enc.encode(icsCalendrier(evs));
+  let bin = ''; for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return [{ filename: 'cours.ics', content: btoa(bin), mimeType: 'text/calendar; charset=utf-8; method=PUBLISH' }];
+}
+// Événement d'agenda correspondant à une réservation (r : champs de réservation + matiere, prof_nom, mode, lieu)
+export function evenementCours(r) {
+  return {
+    id: r.id, debut: r.debut, fin: r.fin, titre: 'Cours de ' + r.matiere + ' avec ' + r.prof_nom,
+    description: 'Format : ' + MODE_LABEL[r.mode] + (r.mode === 'visio' ? ' (ton enseignant t\'enverra le lien)' : ''),
+    lieu: r.mode === 'presentiel' ? r.lieu : ''
+  };
+}
+export function lienGoogleAgenda(e) {
+  return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(e.titre) +
+    '&dates=' + icsDate(e.debut) + '/' + icsDate(e.fin) + '&details=' + encodeURIComponent(e.description || '') +
+    (e.lieu ? '&location=' + encodeURIComponent(e.lieu) : '');
+}
+const listeDates = dates => dates.map(d => '- ' + quand(d)).join('\n');
+
 /* ---------- Réservation ---------- */
 
-// r : { debut, matiere, mode, lieu, eleve_nom, eleve_email, eleve_tel, message, prof_nom, duree }
+// r : { debut, dates?, matiere, mode, lieu, eleve_nom, eleve_email, eleve_tel, message, prof_nom, duree, lien_url, evenements? }
 export function mailEleveReservation(r) {
+  const multi = r.dates && r.dates.length > 1;
+  const quandTxt = multi
+    ? `Dates (${r.dates.length} cours de ${r.duree} min) :\n${listeDates(r.dates)}`
+    : `Date : ${quand(r.debut)} (${r.duree} min)`;
+  const g = !multi && r.evenements ? '\nOu directement dans Google Agenda :\n' + lienGoogleAgenda(r.evenements[0]) + '\n' : '';
   return {
-    subject: 'Réservation confirmée : ' + quand(r.debut),
+    subject: multi ? `Réservations confirmées : ${r.dates.length} cours` : 'Réservation confirmée : ' + quand(r.debut),
     text:
 `Bonjour ${une(r.eleve_nom)},
 
-Ta réservation est confirmée.
+${multi ? 'Tes réservations sont confirmées.' : 'Ta réservation est confirmée.'}
 
 Matière : ${r.matiere}
 Enseignant : ${r.prof_nom}
-Date : ${quand(r.debut)} (${r.duree} min)
+${quandTxt}
 Format : ${MODE_LABEL[r.mode]}${r.mode === 'presentiel' && r.lieu ? '\nLieu : ' + r.lieu : ''}
 
 ${r.prof_nom} te contactera à cette adresse${r.mode === 'visio' ? " pour t'envoyer le lien de la visio" : ''}.
 
+Pour ajouter ${multi ? 'ces cours' : 'ce cours'} à ton agenda (Google Agenda, Outlook, Apple), ouvre le fichier cours.ics joint à ce message.${g}
 Pour voir, annuler ou écrire à ${r.prof_nom} au sujet de tes cours, ton lien personnel :
 ${r.lien_url}
 (Ne le transmets à personne : il donne accès à tes réservations.)
@@ -86,14 +144,15 @@ ${r.lien_url}
 }
 
 export function mailProfReservation(r) {
+  const multi = r.dates && r.dates.length > 1;
   return {
-    subject: 'Nouvelle réservation : ' + quand(r.debut),
+    subject: multi ? `Nouvelles réservations : ${r.dates.length} cours (${une(r.eleve_nom)})` : 'Nouvelle réservation : ' + quand(r.debut),
     text:
 `Bonjour ${r.prof_nom},
 
-Un élève vient de réserver un cours.
+Un élève vient de réserver ${multi ? 'une série de cours' : 'un cours'}.
 
-Date : ${quand(r.debut)} (${r.duree} min)
+${multi ? `Dates (${r.dates.length} cours de ${r.duree} min) :\n${listeDates(r.dates)}` : `Date : ${quand(r.debut)} (${r.duree} min)`}
 Matière : ${r.matiere}
 Format : ${MODE_LABEL[r.mode]}${r.mode === 'presentiel' && r.lieu ? '\nLieu : ' + r.lieu : ''}
 
@@ -218,5 +277,108 @@ ${une(r.eleve_nom)} t'écrit au sujet de son cours de ${r.matiere} du ${quand(r.
 ${String(r.message).replace(/\r/g, '').trim()}
 
 Tu peux répondre directement à ce message (adresse de l'élève : ${une(r.eleve_email)}).`
+  };
+}
+
+/* ---------- Compte élève ---------- */
+
+export function mailEleveVerification(r) {
+  return {
+    subject: 'Confirme ton adresse e-mail',
+    text:
+`Bonjour ${une(r.nom)},
+
+Pour activer ton compte élève, clique sur ce lien :
+${r.lien}
+
+Il est valable 48 heures. Si tu n'as pas créé de compte, ignore simplement ce message.`
+  };
+}
+
+export function mailEleveReset(r) {
+  return {
+    subject: 'Choisis un nouveau mot de passe',
+    text:
+`Bonjour ${une(r.nom)},
+
+Pour choisir un nouveau mot de passe, clique sur ce lien :
+${r.lien}
+
+Il est valable 1 heure. Si tu n'as rien demandé, ignore ce message : ton mot de passe actuel reste valable.`
+  };
+}
+
+export function mailEleveDejaInscrit(r) {
+  return {
+    subject: 'Tu as déjà un compte',
+    text:
+`Bonjour,
+
+Quelqu'un (probablement toi) vient de demander la création d'un compte avec cette adresse, mais elle en a déjà un.
+
+Connecte-toi ici : ${r.site}/compte.html
+Mot de passe oublié ? Utilise le lien « Mot de passe oublié » sur cette page.`
+  };
+}
+
+/* ---------- Rappel et liste d'attente ---------- */
+
+export function mailEleveRappel(r) {
+  return {
+    subject: 'Rappel : ton cours ' + quand(r.debut),
+    text:
+`Bonjour ${une(r.eleve_nom)},
+
+Petit rappel : tu as cours bientôt.
+
+Matière : ${r.matiere}
+Enseignant : ${r.prof_nom}
+Date : ${quand(r.debut)}
+Format : ${MODE_LABEL[r.mode]}${r.mode === 'presentiel' && r.lieu ? '\nLieu : ' + r.lieu : ''}
+
+Un empêchement ? Tu peux annuler (jusqu'à 24 h avant) ou écrire à ${r.prof_nom} ici :
+${r.lien_url}
+
+À tout à l'heure !`
+  };
+}
+
+export function mailEleveRappel15(r) {
+  return {
+    subject: 'Ton cours commence dans 15 minutes',
+    text:
+`Bonjour ${une(r.eleve_nom)},
+
+Ton cours de ${r.matiere} avec ${r.prof_nom} commence dans 15 minutes (${quand(r.debut)}).
+Format : ${MODE_LABEL[r.mode]}${r.mode === 'presentiel' && r.lieu ? '\nLieu : ' + r.lieu : ''}
+
+À tout de suite !`
+  };
+}
+
+export function mailEleveAttenteInscrite(r) {
+  return {
+    subject: 'Liste d\'attente : ' + quand(r.debut),
+    text:
+`Bonjour ${une(r.nom)},
+
+C'est noté : si le créneau de ${r.matiere} avec ${r.prof_nom} du ${quand(r.debut)} se libère, tu recevras un e-mail tout de suite.
+
+Les places sont attribuées au premier qui réserve. Pas besoin de répondre à ce message.`
+  };
+}
+
+export function mailEleveCreneauLibre(r) {
+  return {
+    subject: 'Un créneau s\'est libéré : ' + quand(r.debut),
+    text:
+`Bonjour ${une(r.nom)},
+
+Bonne nouvelle : le créneau de ${r.matiere} avec ${r.prof_nom} du ${quand(r.debut)} vient de se libérer.
+
+Il est attribué au premier qui réserve, donc ne tarde pas :
+${r.site}/
+
+(Tu reçois ce message car tu t'étais inscrit(e) sur la liste d'attente.)`
   };
 }

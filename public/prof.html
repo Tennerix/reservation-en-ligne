@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Espace enseignant : cours particuliers</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<link rel="preload" href="fonts/barlow-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="compte.css">
 </head>
 <body>
 <header class="top"><div class="in">
@@ -52,12 +52,14 @@
     <h1 id="dashTitre">Mon espace</h1>
     <div class="tabs" id="tabs">
       <button type="button" data-t="res" class="on">Réservations</button>
+      <button type="button" data-t="agenda">Agenda</button>
       <button type="button" data-t="dispo">Disponibilités</button>
       <button type="button" data-t="mat">Matières</button>
       <button type="button" data-t="prof">Mon profil</button>
     </div>
 
     <div id="t-res"></div>
+    <div id="t-agenda" hidden></div>
 
     <div id="t-dispo" hidden>
       <div class="card">
@@ -82,8 +84,10 @@
                 <option value="mois">Jusqu'à la fin du mois</option>
                 <option value="annee">Jusqu'à la fin de l'année</option>
                 <option value="date">Jusqu'à une date précise…</option>
+                <option value="periode">Entre deux dates…</option>
               </select>
             </div>
+            <div id="dDebutWrap" hidden><label class="f" for="dDebutV">À partir du</label><input type="date" id="dDebutV"></div>
             <div id="dJusquaWrap" hidden><label class="f" for="dJusqua">Jusqu'au (inclus)</label><input type="date" id="dJusqua"></div>
           </div>
           <div class="field" style="margin-top:12px"><label class="f" for="dLieu">Lieu en présentiel (facultatif)</label><input type="text" id="dLieu" placeholder="Ex. : chez l'élève, club de tennis de La Flèche…"></div>
@@ -132,6 +136,7 @@
 </main>
 
 <script src="common.js"></script>
+<script src="agenda.js"></script>
 <script>
 let user = null;
 const D = { profil: null, matieres: [], pm: [], dispos: [], res: [] };
@@ -145,6 +150,7 @@ async function route() {
   const me = await api('GET', '/me');
   if (me.error) { toast(me.error.message, 'err'); return; }
   user = me.data.user;
+  if (user && user.role === 'eleve') { location.replace('compte.html'); return; }
   const bar = $('#userBar');
   if (!user) {
     bar.innerHTML = '<a class="lien" href="index.html">Page des élèves</a>';
@@ -196,14 +202,14 @@ function renderTout() {
   $('#dashTitre').textContent = 'Bonjour ' + D.profil.nom;
   $('#dureeInfo').textContent = D.profil.duree_creneau;
   $('#pNom').value = D.profil.nom; $('#pBio').value = D.profil.bio || ''; $('#pDuree').value = D.profil.duree_creneau; $('#pNotif').checked = !!D.profil.notif_email;
-  renderRes(); renderDispos(); renderMat();
+  renderRes(); renderAgenda(); renderDispos(); renderMat();
 }
 
 /* ---------- Onglets ---------- */
 $('#tabs').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   $$('#tabs button').forEach(x => x.classList.toggle('on', x === b));
-  ['res', 'dispo', 'mat', 'prof'].forEach(t => $('#t-' + t).hidden = (t !== b.dataset.t));
+  ['res', 'agenda', 'dispo', 'mat', 'prof'].forEach(t => $('#t-' + t).hidden = (t !== b.dataset.t));
 });
 
 /* ---------- Réservations ---------- */
@@ -231,18 +237,54 @@ $('#t-res').addEventListener('click', async e => {
   toast('Réservation annulée'); chargerTout();
 });
 
+/* ---------- Agenda ---------- */
+let agendaPret = false;
+function renderAgenda() {
+  if (!agendaPret) { Agenda.monter($('#t-agenda'), ouvrirCours); agendaPret = true; }
+  Agenda.donnees(D.res.map(r => ({ id: r.id, debut: r.debut, fin: r.fin, matiere: r.matieres ? r.matieres.nom : '', eleve: r.eleve_nom, mode: r.mode })));
+}
+function ouvrirCours(id) {
+  const r = D.res.find(x => x.id === id); if (!r) return;
+  const a = new Date(r.debut), z = new Date(r.fin);
+  $('#cTitre').textContent = (r.matieres ? r.matieres.nom : '') + ' · ' + r.eleve_nom;
+  $('#cDet').innerHTML =
+    '<div><span>Date</span><b>' + esc(jourLabel(a)) + '</b></div>' +
+    '<div><span>Heure</span><b>' + heure(a) + ' – ' + heure(z) + '</b></div>' +
+    '<div><span>Format</span><b>' + MODE_LABEL[r.mode] + '</b></div>' +
+    '<div><span>Élève</span><b><a href="mailto:' + esc(r.eleve_email) + '">' + esc(r.eleve_email) + '</a></b></div>' +
+    (r.eleve_tel ? '<div><span>Téléphone</span><b><a href="tel:' + esc(r.eleve_tel) + '">' + esc(r.eleve_tel) + '</a></b></div>' : '') +
+    (r.message ? '<div><span>Message</span><b>' + esc(r.message) + '</b></div>' : '');
+  $('#cActs').innerHTML = '<button type="button" class="btn ghost" id="cFerme">Fermer</button><button type="button" class="btn danger" id="cAnnule">Annuler ce cours</button>';
+  $('#cFerme').onclick = () => $('#dlgCours').close();
+  $('#cAnnule').onclick = async () => {
+    if (!confirm('Annuler cette réservation ? Le créneau redeviendra disponible et l\'élève sera prévenu.')) return;
+    const x = await api('POST', '/reservations/' + encodeURIComponent(id) + '/annuler', {});
+    $('#dlgCours').close();
+    if (x.error) { toast(x.error.message, 'err'); return; }
+    toast('Réservation annulée'); chargerTout();
+  };
+  $('#dlgCours').showModal();
+}
+
 /* ---------- Disponibilités ---------- */
 $('#dJour').innerHTML = ORDRE_JOURS.map(j => '<option value="' + j + '">' + JOURS[j] + '</option>').join('');
 
 const fmtDate = new Intl.DateTimeFormat('fr-FR', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' });
 function periode(d) {
+  const auj0 = parisYMD(new Date());
+  const aujS = auj0.y + '-' + String(auj0.m + 1).padStart(2, '0') + '-' + String(auj0.d).padStart(2, '0');
+  if (d.valide_du && d.valide_au && d.valide_du > aujS) return 'Du ' + fmtDate.format(new Date(d.valide_du + 'T00:00:00Z')) + ' au ' + fmtDate.format(new Date(d.valide_au + 'T00:00:00Z'));
   if (!d.valide_au) return 'Toutes les semaines';
   const fin = fmtDate.format(new Date(d.valide_au + 'T00:00:00Z'));
   const auj = parisYMD(new Date());
   const aujStr = auj.y + '-' + String(auj.m + 1).padStart(2, '0') + '-' + String(auj.d).padStart(2, '0');
   return d.valide_au < aujStr ? '<span style="color:var(--bad)">Terminée (jusqu\'au ' + fin + ')</span>' : 'Jusqu\'au ' + fin;
 }
-$('#dDuree').addEventListener('change', () => { $('#dJusquaWrap').hidden = $('#dDuree').value !== 'date'; });
+$('#dDuree').addEventListener('change', () => {
+  const v = $('#dDuree').value;
+  $('#dJusquaWrap').hidden = v !== 'date' && v !== 'periode';
+  $('#dDebutWrap').hidden = v !== 'periode';
+});
 
 function renderDispos() {
   const box = $('#listeDispos');
@@ -261,7 +303,7 @@ $('#fDispo').addEventListener('submit', async e => {
   if (!debut || !fin || fin <= debut) { $('#dErr').innerHTML = '<div class="alert err">L\'heure de fin doit être après l\'heure de début.</div>'; return; }
   const r = await api('POST', '/dispos', {
     jour: +$('#dJour').value, debut, fin, mode: $('#dMode').value, lieu: $('#dLieu').value.trim() || null,
-    duree: $('#dDuree').value, jusqua: $('#dJusqua').value || null
+    duree: $('#dDuree').value, jusqua: $('#dJusqua').value || null, debut_validite: $('#dDebutV').value || null
   });
   if (r.error) { $('#dErr').innerHTML = '<div class="alert err">' + esc(r.error.message) + '</div>'; return; }
   toast('Plage ajoutée'); chargerTout();
@@ -320,5 +362,10 @@ $('#fProfil').addEventListener('submit', async e => {
 /* ---------- Démarrage ---------- */
 route();
 </script>
+<dialog id="dlgCours">
+  <h2 id="cTitre"></h2>
+  <div class="det" id="cDet"></div>
+  <div class="acts" id="cActs"></div>
+</dialog>
 </body>
 </html>

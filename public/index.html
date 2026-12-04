@@ -4,15 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cours particuliers : réserver un créneau</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<link rel="preload" href="fonts/barlow-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top"><div class="in">
   <a class="brand" href="index.html">Cours <b>particuliers</b></a>
-  <span style="display:flex;gap:8px;flex-wrap:wrap"><a class="lien" href="mes-reservations.html">Mes réservations</a><a class="lien" href="prof.html">Espace enseignant</a></span>
+  <span style="display:flex;gap:8px;flex-wrap:wrap"><a class="lien" href="compte.html">Mon espace</a><a class="lien" href="prof.html">Espace enseignant</a></span>
 </div></header>
 
 <main class="wrap">
@@ -53,9 +52,14 @@
 
 <script src="common.js"></script>
 <script>
+let moi = null;   // élève connecté (pour pré-remplir le formulaire)
 const state = { matieres: [], pm: [], dispos: [], matiere: null, mode: 'tous', prof: 'tous', slots: [], jours: 7 };
 
 async function init() {
+  api('GET', '/me').then(m => { if (m.data && m.data.user && m.data.user.role === 'eleve') { moi = m.data.user; const l = $('.top a.lien'); if (l) l.textContent = moi.nom || 'Mon espace';
+    const o = document.createElement('a'); o.className = 'lien'; o.href = '#'; o.textContent = 'Déconnexion';
+    o.onclick = async ev => { ev.preventDefault(); await api('POST', '/logout', {}); location.reload(); };
+    $('.top .in span').appendChild(o); } });
   const r = await api('GET', '/public');
   if (r.error) {
     $('#banner').innerHTML = '<div class="alert err">Impossible de charger les données : ' + esc(r.error.message) + '</div>';
@@ -143,11 +147,12 @@ function calculerCreneaux() {
         while (cur + duree <= fin) {
           const start = parisToDate(cal.getUTCFullYear(), cal.getUTCMonth(), cal.getUTCDate(), Math.floor(cur / 60), cur % 60);
           const stop = new Date(start.getTime() + duree * 60000);
-          if (start.getTime() >= minStart && !estPris(p.prof_id, start.getTime(), stop.getTime())) {
+          if (start.getTime() >= minStart) {
+            const plein = estPris(p.prof_id, start.getTime(), stop.getTime());
             const key = p.prof_id + '|' + start.getTime();
             const ex = map.get(key);
             if (ex) { offerts.forEach(o => { if (!ex.modes.includes(o)) ex.modes.push(o); }); if (dv.lieu && !ex.lieu) ex.lieu = dv.lieu; }
-            else map.set(key, { prof: p, start, stop, modes: [...offerts], lieu: dv.lieu || '' });
+            else map.set(key, { prof: p, start, stop, modes: [...offerts], lieu: dv.lieu || '', full: plein });
           }
           cur += duree;
         }
@@ -178,8 +183,8 @@ function renderSlots() {
     l.map(([s, i]) => {
       const modes = s.modes.map(m => MODE_LABEL[m]).join(' / ');
       const qui = plusieursProfs ? esc(s.prof.profiles.nom) : '';
-      return '<button type="button" class="slot" data-i="' + i + '"><b>' + heure(s.start) + '</b>' +
-        (qui ? '<span>' + qui + '</span>' : '') + '<span class="tag">' + modes + '</span></button>';
+      return '<button type="button" class="slot' + (s.full ? ' full' : '') + '" data-i="' + i + '"><b>' + heure(s.start) + '</b>' +
+        (qui ? '<span>' + qui + '</span>' : '') + '<span class="tag">' + (s.full ? 'Complet · me prévenir' : modes) + '</span></button>';
     }).join('') + '</div></div>'
   ).join('') + (jours.length > visibles.length ? '<div class="actions" style="justify-content:center"><button type="button" class="btn ghost" id="plus">Voir les jours suivants</button></div>' : '');
 }
@@ -187,8 +192,54 @@ function renderSlots() {
 $('#slots').addEventListener('click', e => {
   if (e.target.id === 'plus') { state.jours += 7; renderSlots(); return; }
   const b = e.target.closest('.slot'); if (!b) return;
-  ouvrirReservation(state.slots[+b.dataset.i]);
+  const s = state.slots[+b.dataset.i];
+  s.full ? ouvrirAttente(s) : ouvrirReservation(s);
 });
+
+// Dates d'une série hebdomadaire (même heure de Paris)
+function datesSerie(start, n) {
+  const t = parisYMD(start), [hh, mm] = heure(start).split('h').map(Number), out = [];
+  for (let i = 0; i < n; i++) {
+    const d = parisToDate(t.y, t.m, t.d + 7 * i, hh, mm);
+    out.push(new Intl.DateTimeFormat('fr-FR', { timeZone: TZ, day: 'numeric', month: 'short' }).format(d));
+  }
+  return out;
+}
+
+function ouvrirAttente(s) {
+  const mat = state.matieres.find(x => x.id === state.matiere);
+  $('#dlgBody').innerHTML =
+    '<h2>Ce créneau est complet</h2>' +
+    '<div class="recap"><b>' + esc(mat.nom) + ' avec ' + esc(s.prof.profiles.nom) + '</b>' + esc(jourLabel(s.start)) + ' à ' + heure(s.start) + '</div>' +
+    '<p>Laisse ton adresse : tu recevras un e-mail dès que ce créneau se libère. La place va au premier qui réserve.</p>' +
+    '<form id="fAtt" novalidate>' +
+    (s.modes.length > 1
+      ? '<div class="field"><label class="f">Format</label><div class="radios">' + s.modes.map((m, k) =>
+          '<label><input type="radio" name="mode" value="' + m + '"' + (k === 0 ? ' checked' : '') + '> ' + MODE_LABEL[m] + '</label>').join('') + '</div></div>'
+      : '<input type="hidden" name="mode" value="' + s.modes[0] + '">') +
+    '<div class="field"><label class="f" for="aNom">Nom et prénom</label><input type="text" id="aNom" name="nom" autocomplete="name" required></div>' +
+    '<div class="field"><label class="f" for="aMail">Email</label><input type="email" id="aMail" name="email" autocomplete="email" required></div>' +
+    '<div id="aErr"></div>' +
+    '<div class="actions"><button type="button" class="btn ghost" id="aNon">Fermer</button><button type="submit" class="btn gold" id="aOk">Me prévenir</button></div></form>';
+  if (moi) { $('#aNom').value = moi.nom || ''; $('#aMail').value = moi.email; }
+  $('#aNon').onclick = () => $('#dlg').close();
+  $('#fAtt').onsubmit = async ev => {
+    ev.preventDefault();
+    const f = new FormData(ev.target), nom = (f.get('nom') || '').trim(), email = (f.get('email') || '').trim();
+    if (nom.length < 2 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { $('#aErr').innerHTML = '<div class="alert err">Indique ton nom et une adresse email valide.</div>'; return; }
+    $('#aOk').disabled = true; $('#aErr').innerHTML = '';
+    const r = await api('POST', '/attente', { prof: s.prof.prof_id, matiere: state.matiere, debut: s.start.toISOString(), mode: f.get('mode'), nom, email });
+    if (r.error) {
+      $('#aOk').disabled = false; $('#aErr').innerHTML = '<div class="alert err">' + esc(r.error.message) + '</div>';
+      if (/libre/i.test(r.error.message)) chargerCreneaux();
+      return;
+    }
+    $('#dlgBody').innerHTML = '<h2>C\'est noté !</h2><p>Si ce créneau se libère, un e-mail t\'est envoyé à <b>' + esc(email) + '</b> (un message de confirmation vient de partir, pense aux spams).</p>' +
+      '<div class="actions"><button type="button" class="btn" id="aFerme">Fermer</button></div>';
+    $('#aFerme').onclick = () => $('#dlg').close();
+  };
+  $('#dlg').showModal();
+}
 
 function ouvrirReservation(s) {
   const mat = state.matieres.find(x => x.id === state.matiere);
@@ -204,6 +255,9 @@ function ouvrirReservation(s) {
           '<label><input type="radio" name="mode" value="' + m + '"' + (m === modeInit ? ' checked' : '') + '> ' + MODE_LABEL[m] + '</label>').join('') + '</div></div>'
       : '<input type="hidden" name="mode" value="' + s.modes[0] + '"><p><b>' + MODE_LABEL[s.modes[0]] + '</b></p>') +
     (s.lieu ? '<p class="lead" style="margin:0 0 12px">Lieu en présentiel : ' + esc(s.lieu) + '</p>' : '') +
+    '<div class="field"><label class="f" for="rSem">Répéter ce créneau</label><select id="rSem" name="semaines"><option value="1">Une seule fois</option>' +
+    [2, 3, 4, 5, 6, 8].map(n => '<option value="' + n + '">Chaque semaine pendant ' + n + ' semaines</option>').join('') + '</select>' +
+    '<p class="meta" id="rSemInfo" style="margin:6px 0 0;color:var(--muted);font-size:.9rem"></p></div>' +
     '<div class="field"><label class="f" for="rNom">Nom et prénom</label><input type="text" id="rNom" name="nom" autocomplete="name" required></div>' +
     '<div class="field"><label class="f" for="rMail">Email</label><input type="email" id="rMail" name="email" autocomplete="email" required></div>' +
     '<div class="field"><label class="f" for="rTel">Téléphone (facultatif)</label><input type="tel" id="rTel" name="tel" autocomplete="tel"></div>' +
@@ -211,7 +265,12 @@ function ouvrirReservation(s) {
     '<div id="rErr"></div>' +
     '<div class="actions"><button type="button" class="btn ghost" id="rAnnuler">Annuler</button><button type="submit" class="btn gold" id="rOk">Réserver</button></div>' +
     '</form>';
+  if (moi) { $('#rNom').value = moi.nom || ''; $('#rMail').value = moi.email; }
   $('#rAnnuler').onclick = () => $('#dlg').close();
+  $('#rSem').onchange = () => {
+    const n = +$('#rSem').value, d = datesSerie(s.start, n);
+    $('#rSemInfo').textContent = n > 1 ? n + ' cours, du ' + d[0] + ' au ' + d[n - 1] : '';
+  };
   $('#fRes').onsubmit = async ev => {
     ev.preventDefault();
     const f = new FormData(ev.target);
@@ -223,7 +282,7 @@ function ouvrirReservation(s) {
     $('#rOk').disabled = true; $('#rErr').innerHTML = '';
     const r = await api('POST', '/reserver', {
       prof: s.prof.prof_id, matiere: state.matiere, debut: s.start.toISOString(), mode,
-      nom, email, tel: f.get('tel') || null, message: f.get('message') || null
+      nom, email, tel: f.get('tel') || null, message: f.get('message') || null, semaines: +f.get('semaines') || 1
     });
     if (r.error) {
       $('#rOk').disabled = false;
@@ -235,6 +294,7 @@ function ouvrirReservation(s) {
       '<h2>C\'est réservé !</h2>' +
       '<div class="recap"><b>' + esc(mat.nom) + ' avec ' + esc(s.prof.profiles.nom) + '</b>' + esc(jourLabel(s.start)) + ' à ' + heure(s.start) +
       ' · ' + MODE_LABEL[mode] + (mode === 'presentiel' && s.lieu ? ' · ' + esc(s.lieu) : '') + '</div>' +
+      (r.data.n > 1 ? '<p><b>' + r.data.n + ' cours réservés :</b> ' + datesSerie(s.start, r.data.n).map(esc).join(' · ') + '</p>' : '') +
       '<p>Ta réservation est enregistrée. Un e-mail de confirmation vient de t\'être envoyé à <b>' + esc(email) + '</b> (pense à regarder tes spams). ' + esc(s.prof.profiles.nom) + ' la voit dans son espace et te contactera à cette adresse' +
       (mode === 'visio' ? ' pour t\'envoyer le lien de la visio.' : '.') + ' Le même e-mail contient ton lien pour annuler ou écrire à ton enseignant.</p>' +
       '<div class="actions"><button type="button" class="btn" id="rFermer">Fermer</button></div>';

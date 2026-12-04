@@ -1,3 +1,9 @@
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/barlow-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 500; font-display: swap; src: url('fonts/barlow-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/barlow-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/barlow-condensed-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-style: normal; font-weight: 700; font-display: swap; src: url('fonts/barlow-condensed-latin-700-normal.woff2') format('woff2'); }
+
 :root {
   --bg: #f7f4ee;
   --card: #ffffff;
@@ -133,3 +139,7 @@ dialog::backdrop { background: rgba(20, 33, 61, .55); }
   .slot-grid { grid-template-columns: repeat(2, 1fr); }
   .card { padding: 14px; }
 }
+
+.slot.full { opacity: .75; border-style: dashed; background: #faf8f3; }
+.slot.full b { color: var(--muted); }
+.slot.full:hover { opacity: 1; }
